@@ -13,6 +13,7 @@ validation library for java. hardened for production.
 - [[NumberRules]] - number validation
 - [[ObjectRules]] - object validation
 - [[CollectionRules]] - collection and map validation
+- [[ArrayRules]] - Array validation
 - [[CompositeRules]] - combining rules
 - [[StructRule]] - map structure validation
 - [[ValidationContext]] - configuration
