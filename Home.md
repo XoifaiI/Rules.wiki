@@ -6,6 +6,7 @@ validation library for java. hardened for production.
 
 ### pages
 
+- [[Examples]] - simple to complex
 - [[Rule]] - core interface
 - [[ValidationResult]] - result type
 - [[StringRules]] - string validation
