@@ -1,980 +1,557 @@
 # Examples
 
-simple to complex.
+Real world examples going from basic stuff to more complex scenarios. Each builds on concepts from earlier so read top to bottom if you're new.
 
----
+## Simple Field Validation
 
-## simple
-
-### check not null
+Just checking individual values. The bread and butter.
 
 ```java
-Rule<Object> rule = Rules.notNull();
-boolean ok = rule.test(value);
+// String must exist and not be blank
+Rule<String> username = StringRules.notBlank();
+username.test("alice");  // true
+username.test("");       // false
+username.test("   ");    // false
+
+// Number in range
+Rule<Number> percentage = NumberRules.between(0, 100);
+percentage.test(50);   // true
+percentage.test(101);  // false
+
+// Positive integer
+Rule<Number> count = CompositeRules.all(
+    NumberRules.integer(),
+    NumberRules.positive()
+);
+count.test(5);    // true
+count.test(-1);   // false
+count.test(3.5);  // false
 ```
 
-### check string not blank
+## Combining Rules
+
+Chain rules together with and/or. These short circuit so they stop as soon as they know the answer.
 
 ```java
-Rule<String> rule = Rules.notBlank();
-ValidationResult result = rule.validate(name);
+// Password: 8+ chars, has a number, has uppercase
+Rule<String> hasNumber = StringRules.matches("[0-9]");
+Rule<String> hasUpper = StringRules.matches("[A-Z]");
+Rule<String> longEnough = StringRules.minLength(8);
+
+Rule<String> password = longEnough
+    .and(hasNumber)
+    .and(hasUpper);
+
+password.test("secret");      // false (too short, no number, no upper)
+password.test("Secret123");   // true
+
+// Accept either email or phone format
+Rule<String> email = StringRules.matches("^[^@]+@[^@]+\\.[^@]+$");
+Rule<String> phone = StringRules.matches("^\\+?[0-9]{10,15}$");
+
+Rule<String> contact = email.or(phone);
+contact.test("alice@example.com");  // true
+contact.test("+1234567890");        // true
+contact.test("not valid");          // false
+```
+
+## Working with Results
+
+Sometimes you need more than just true/false.
+
+```java
+Rule<String> rule = StringRules.lengthBetween(3, 20);
+
+ValidationResult result = rule.validate("ab");
 
 if (result.isInvalid()) {
-    System.out.println(result.messageOrDefault("bad"));
+    String reason = result.messageOrDefault("unknown error");
+    System.out.println("Failed: " + reason);
 }
+
+// Or throw if you prefer exceptions
+rule.validate("ab").throwIfInvalid();  // throws ValidationException
+
+// Or use the enforce shorthand
+rule.enforce("ab");  // same thing, throws ValidationException
 ```
 
-### check positive number
+## Optional Fields
+
+When null is acceptable but non-null values must pass validation:
 
 ```java
-Rule<Number> rule = Rules.positive();
-rule.enforce(amount);  // throws if invalid
+Rule<String> notBlank = StringRules.notBlank();
+Rule<String> optionalName = ObjectRules.optional(notBlank);
+
+optionalName.test(null);     // true (null is ok)
+optionalName.test("alice");  // true
+optionalName.test("");       // false (present but blank)
 ```
 
----
+## Validating Collections
 
-## basic combinations
-
-### string with length
+Apply rules to collection contents:
 
 ```java
-Rule<String> username = Rules.all(
-    Rules.notBlank(),
-    Rules.lengthBetween(3, 20)
+Rule<String> validTag = CompositeRules.all(
+    StringRules.notBlank(),
+    StringRules.maxLength(50)
 );
+
+// Every tag must be valid
+Rule<Collection<String>> tags = CollectionRules.allMatch(validTag);
+tags.test(List.of("java", "validation"));  // true
+tags.test(List.of("java", ""));            // false
+
+// At least one admin in the list
+Rule<String> isAdmin = v -> v != null && v.startsWith("admin_")
+    ? ValidationResult.valid()
+    : ValidationResult.invalid("not admin");
+
+Rule<Collection<String>> hasAdmin = CollectionRules.anyMatch(isAdmin);
+hasAdmin.test(List.of("user_1", "admin_bob", "user_2"));  // true
+hasAdmin.test(List.of("user_1", "user_2"));               // false
+
+// No blocked words
+Rule<String> isBlocked = StringRules.matches("(?i)(spam|banned)");
+Rule<Collection<String>> noBlocked = CollectionRules.noneMatch(isBlocked);
+noBlocked.test(List.of("hello", "world"));  // true
+noBlocked.test(List.of("hello", "SPAM"));   // false
 ```
 
-### number in range
+## Validating Arrays
+
+Similar to collections but with array specific stuff:
 
 ```java
-Rule<Number> percentage = Rules.all(
-    Rules.notNull(),
-    Rules.between(0, 100)
-);
-```
+// Byte array for a hash (exactly 32 bytes for SHA-256)
+Rule<byte[]> sha256 = ArrayRules.bytesLength(32);
 
-### optional field
-
-```java
-Rule<String> nickname = Rules.optional(
-    Rules.lengthBetween(1, 50)
-);
-// null passes, non-null checked
-```
-
----
-
-## string patterns
-
-### email (basic)
-
-```java
-Rule<String> email = Rules.all(
-    Rules.notBlank(),
-    Rules.maxLength(254),
-    Rules.matches("^[^@]+@[^@]+\\.[^@]+$")
-);
-```
-
-### uuid
-
-```java
-Rule<String> id = Rules.uuidV4();
-```
-
-### password
-
-```java
-Rule<String> password = Rules.all(
-    Rules.minLength(8),
-    Rules.maxLength(128),
-    Rules.matches("[A-Z]"),       // uppercase
-    Rules.matches("[a-z]"),       // lowercase
-    Rules.matches("[0-9]"),       // digit
-    Rules.matches("[^a-zA-Z0-9]") // special
-);
-```
-
----
-
-## arrays
-
-### basic array validation
-
-```java
-Rule<String[]> tags = Rules.all(
-    ArrayRules.notEmpty(),
-    ArrayRules.maxLength(100)
-);
-```
-
-### element validation
-
-```java
-Rule<String[]> usernames = ArrayRules.allElements(
-    Rules.all(
-        Rules.notBlank(),
-        Rules.lengthBetween(3, 20)
-    )
-);
-```
-
-### byte array with range
-
-```java
-Rule<byte[]> payload = Rules.all(
-    ArrayRules.bytesNotEmpty(),
-    ArrayRules.bytesLengthBetween(1, 1024),
-    ArrayRules.isPrintableAscii()
-);
-```
-
-### numeric array bounds
-
-```java
-Rule<int[]> scores = Rules.all(
-    ArrayRules.intsNotNull(),
-    ArrayRules.intsMaxLength(1000),
+// Int array with bounds
+Rule<int[]> scores = CompositeRules.all(
+    ArrayRules.intsNotEmpty(),
+    ArrayRules.intsMaxLength(100),
     ArrayRules.intsInRange(0, 100)
 );
 
-Rule<double[]> weights = Rules.all(
-    ArrayRules.doublesNotNaN(),
-    ArrayRules.doublesFinite(),
-    ArrayRules.doublesInRange(0.0, 1.0)
-);
+int[] valid = {85, 92, 78};
+int[] tooHigh = {85, 150, 78};
+
+scores.test(valid);    // true
+scores.test(tooHigh);  // false (150 > 100)
 ```
 
-### secure token comparison
+## Secure Comparisons
+
+For tokens, hashes, API keys where timing attacks matter:
 
 ```java
-byte[] expectedToken = loadSecretToken();
-Rule<byte[]> tokenCheck = ArrayRules.secureEquals(expectedToken);
-// constant-time, no timing leak
+byte[] storedHash = computeHash(storedPassword);
+Rule<byte[]> matchesHash = ArrayRules.secureEquals(storedHash);
+
+byte[] inputHash = computeHash(inputPassword);
+if (matchesHash.test(inputHash)) {
+    // password correct
+}
+
+// For string tokens
+String expectedToken = "secret-api-key-12345";
+Rule<String> validToken = ObjectRules.secureEquals(expectedToken);
 ```
 
-### validate and copy (TOCTOU protection)
+These run in constant time so an attacker can't figure out how many bytes matched based on how long it took.
+
+## Struct Validation
+
+Validate map structures like JSON objects:
 
 ```java
-var validator = ArrayRules.validateAndCopy(
-    ArrayRules.allElements(Rules.notBlank()),
-    1000
-);
+@SuppressWarnings("unchecked")
+Rule<Object> nonBlank = (Rule<Object>) (Rule<?>) StringRules.notBlank();
 
-String[] safeCopy = validator.apply(untrustedInput);
-// validated and copied atomically
-```
+Rule<Object> positiveInt = v -> v instanceof Integer i && i > 0
+    ? ValidationResult.valid()
+    : ValidationResult.invalid("must be positive integer");
 
-### range validation (overflow protection)
-
-```java
-record BufferRequest(byte[] data, int offset, int length) {}
-
-Rule<BufferRequest> bufferRule = ArrayRules.validDynamicRange(
-    BufferRequest::data,
-    BufferRequest::offset,
-    BufferRequest::length
-);
-// rejects negative values and integer overflow
-```
-
----
-
-## collections
-
-### non-empty list of strings
-
-```java
-Rule<Collection<String>> tags = Rules.all(
-    Rules.collectionNotEmpty(),
-    Rules.allMatch(Rules.notBlank())
-);
-```
-
-### list with size limit
-
-```java
-Rule<Collection<String>> items = Rules.all(
-    Rules.collectionSize(5),
-    Rules.allMatch(Rules.maxLength(100))
-);
-```
-
-### at least one match
-
-```java
-Rule<Collection<String>> emails = Rules.anyMatch(
-    Rules.matches("@company\\.com$")
-);
-// at least one company email
-```
-
----
-
-## maps
-
-### map with required keys
-
-```java
-Rule<Map<String, Object>> config = Rules.all(
-    CollectionRules.containsKey("host"),
-    CollectionRules.containsKey("port")
-);
-```
-
-### all keys valid
-
-```java
-Rule<Map<String, Integer>> scores = Rules.all(
-    Rules.mapNotEmpty(),
-    Rules.allKeys(Rules.notBlank()),
-    Rules.allValues(Rules.between(0, 100))
-);
-```
-
----
-
-## struct validation
-
-### user object
-
-```java
 Rule<Map<String, Object>> userRule = StructRule.<String, Object>builder()
-    .field("id", ObjectRulesExamples::validateId)
-    .field("email", ObjectRulesExamples::validateEmail)
-    .optionalField("age", ObjectRulesExamples::validateAge)
+    .field("username", nonBlank)
+    .field("age", positiveInt)
+    .optionalField("nickname", nonBlank)
+    .toRule();
+
+Map<String, Object> valid = Map.of("username", "alice", "age", 25);
+Map<String, Object> withNick = Map.of("username", "bob", "age", 30, "nickname", "bobby");
+Map<String, Object> badAge = Map.of("username", "charlie", "age", -5);
+
+userRule.test(valid);     // true
+userRule.test(withNick);  // true
+userRule.test(badAge);    // false
+```
+
+## Strict Structs
+
+Reject unknown fields:
+
+```java
+Rule<Map<String, Object>> strictUser = StructRule.<String, Object>builder()
+    .field("username", nonBlank)
+    .field("email", nonBlank)
     .strict()
     .toRule();
 
-// field validators as methods
-static ValidationResult validateId(Object value) {
-    if (value instanceof String s && !s.isBlank()) {
-        return ValidationResult.valid();
-    }
-    return ValidationResult.invalid("id required");
-}
+Map<String, Object> clean = Map.of("username", "alice", "email", "alice@example.com");
+Map<String, Object> extra = Map.of("username", "alice", "email", "alice@example.com", "hackAttempt", "data");
 
-static ValidationResult validateEmail(Object value) {
-    if (value instanceof String s && s.contains("@")) {
-        return ValidationResult.valid();
-    }
-    return ValidationResult.invalid("email invalid");
-}
-
-static ValidationResult validateAge(Object value) {
-    if (value instanceof Number n && n.intValue() >= 0) {
-        return ValidationResult.valid();
-    }
-    return ValidationResult.invalid("age invalid");
-}
+strictUser.test(clean);  // true
+strictUser.test(extra);  // false (unknown field "hackAttempt")
 ```
 
-### nested struct
+## Nested Structs
+
+Structs inside structs:
 
 ```java
-// address validator
 Rule<Map<String, Object>> addressRule = StructRule.<String, Object>builder()
-    .field("street", StructExamples::requireString)
-    .field("city", StructExamples::requireString)
-    .field("zip", StructExamples::validateZip)
-    .toRule();
-
-// order validator using address
-Rule<Map<String, Object>> orderRule = StructRule.<String, Object>builder()
-    .field("orderId", StructExamples::requireString)
-    .field("shipping", value -> validateNested(value, addressRule))
-    .toRule();
-
-// helpers
-static ValidationResult requireString(Object value) {
-    return value instanceof String
+    .field("street", nonBlank)
+    .field("city", nonBlank)
+    .field("zip", v -> v instanceof String s && s.matches("\\d{5}")
         ? ValidationResult.valid()
-        : ValidationResult.invalid("required");
-}
+        : ValidationResult.invalid("invalid zip"))
+    .toRule();
 
-static ValidationResult validateZip(Object value) {
-    if (value instanceof String s && s.matches("\\d{5}")) {
-        return ValidationResult.valid();
-    }
-    return ValidationResult.invalid("invalid zip");
-}
+@SuppressWarnings("unchecked")
+Rule<Object> addressAsObject = (Rule<Object>) (Rule<?>) addressRule;
 
-static ValidationResult validateNested(Object value, Rule<Map<String, Object>> rule) {
-    if (!(value instanceof Map)) {
-        return ValidationResult.invalid("required");
-    }
-    @SuppressWarnings("unchecked")
-    Map<String, Object> map = (Map<String, Object>) value;
-    return rule.validate(map);
-}
+Rule<Map<String, Object>> personRule = StructRule.<String, Object>builder()
+    .field("name", nonBlank)
+    .field("address", addressAsObject)
+    .toRule();
+
+Map<String, Object> address = Map.of("street", "123 Main", "city", "Boston", "zip", "02101");
+Map<String, Object> person = Map.of("name", "Alice", "address", address);
+
+personRule.test(person);  // true
 ```
 
----
+## Conditional Validation
 
-## conditional
-
-### validate if present
+Different rules based on other fields:
 
 ```java
-Rule<String> phone = CompositeRules.when(
-    value -> ValidationResult.of(value != null && !value.isBlank(), ""),
-    Rules.matches("^\\+?[0-9]{10,15}$")
+Rule<Map<String, Object>> accountRule = StructRule.<String, Object>builder()
+    .field("type", v -> v instanceof String s && (s.equals("personal") || s.equals("business"))
+        ? ValidationResult.valid()
+        : ValidationResult.invalid("type must be personal or business"))
+    .field("name", nonBlank)
+    .toRule();
+
+// Then layer on conditional checks
+Rule<Map<String, Object>> businessMustHaveTaxId = CompositeRules.when(
+    // condition: type is business
+    m -> "business".equals(m.get("type"))
+        ? ValidationResult.valid()
+        : ValidationResult.invalid("not business"),
+    // then: must have taxId
+    m -> m.containsKey("taxId") && m.get("taxId") instanceof String s && !s.isBlank()
+        ? ValidationResult.valid()
+        : ValidationResult.invalid("business accounts need taxId")
 );
-// blank or null passes, non-blank must match
+
+Rule<Map<String, Object>> fullAccountRule = accountRule.and(businessMustHaveTaxId);
+
+Map<String, Object> personal = Map.of("type", "personal", "name", "Alice");
+Map<String, Object> businessOk = Map.of("type", "business", "name", "Acme Inc", "taxId", "12-3456789");
+Map<String, Object> businessBad = Map.of("type", "business", "name", "Acme Inc");
+
+fullAccountRule.test(personal);     // true (personal doesn't need taxId)
+fullAccountRule.test(businessOk);   // true
+fullAccountRule.test(businessBad);  // false (business needs taxId)
 ```
 
-### different rules by type
+## Using ValidationContext
 
-```java
-Rule<Object> flexible = CompositeRules.any(
-    FlexibleRules::validateAsString,
-    FlexibleRules::validateAsNumber
-);
-// accepts non-blank string OR positive number
-
-static ValidationResult validateAsString(Object value) {
-    if (value instanceof String s && !s.isBlank()) {
-        return ValidationResult.valid();
-    }
-    return ValidationResult.invalid("not string");
-}
-
-static ValidationResult validateAsNumber(Object value) {
-    if (value instanceof Number n && n.doubleValue() > 0) {
-        return ValidationResult.valid();
-    }
-    return ValidationResult.invalid("not positive number");
-}
-```
-
----
-
-## secure comparison
-
-### api token
-
-```java
-Rule<String> tokenCheck = ObjectRules.secureEquals(expectedToken);
-// constant-time, no timing leak
-```
-
-### hmac signature
-
-```java
-byte[] expected = computeHmac(payload, secret);
-Rule<byte[]> sigCheck = ObjectRules.secureEqualsBytes(expected);
-```
-
-### int array comparison
-
-```java
-int[] expectedHash = computeIntHash(data);
-Rule<int[]> hashCheck = ArrayRules.secureEqualsInts(expectedHash);
-// uses MessageDigest.isEqual internally
-```
-
----
-
-## composition
-
-### reusable rules
-
-```java
-public final class MyRules {
-
-    public static final Rule<String> USERNAME = Rules.all(
-        Rules.notBlank(),
-        Rules.lengthBetween(3, 20),
-        Rules.matches("^[a-zA-Z][a-zA-Z0-9_]*$")
-    );
-
-    public static final Rule<String> EMAIL = Rules.all(
-        Rules.notBlank(),
-        Rules.maxLength(254),
-        Rules.matches("@")
-    );
-
-    public static final Rule<Number> MONEY = Rules.all(
-        Rules.notNull(),
-        Rules.nonNegative(),
-        NumberRules.finite()
-    );
-
-    private MyRules() {}
-}
-```
-
-### transform then validate
-
-```java
-Rule<String> trimmedNotBlank = Rules.notBlank()
-    .compose(String::trim);
-
-// validates trimmed version
-trimmedNotBlank.test("  hello  ");  // true
-trimmedNotBlank.test("     ");      // false
-```
-
----
-
-## with context
-
-### custom limits
+For nested data you want limits on depth, size, and cycles:
 
 ```java
 ValidationContext ctx = ValidationContext.builder()
     .maxDepth(10)
-    .maxCollectionSize(100)
-    .timeout(Duration.ofMillis(500))
+    .maxCollectionSize(1000)
+    .cycleDetection(true)
+    .timeout(Duration.ofSeconds(5))
     .build();
 
-ValidationResult result = ctx.validateTyped(data, rule);
-```
+Rule<Map<String, Object>> rule = buildComplexRule();
 
-### fail-safe mode
+ValidationResult result = ctx.validateTyped(untrustedData, rule);
 
-```java
-ValidationContext ctx = ValidationContext.builder()
-    .failSafe(true)
-    .failSafeReturnsValid(false)
-    .build();
-
-// never throws, returns invalid on error
-ValidationResult result = ctx.validateTyped(data, rule);
-
-if (result.isInvalid()) {
-    // either validation failed or error occurred
+if (result.isSystemError()) {
+    // hit a limit (too deep, too big, cycle, timeout)
+    log.warn("Validation couldn't complete: " + result.message());
+} else if (result.isInvalid()) {
+    // normal validation failure
+    log.info("Invalid data: " + result.message());
+} else {
+    // good to go
+    process(untrustedData);
 }
 ```
 
----
+## Detailed Errors for Development
 
-## really complex
-
-### api request validation
+Turn on detailed errors to see exactly what failed:
 
 ```java
-public final class RequestValidator {
+ValidationContext devCtx = ValidationContext.builder()
+    .detailedErrors(true)
+    .build();
 
-    private static final int MAX_AUTH_LENGTH = 2048;
-    private static final int MAX_PAGE_LIMIT = 100;
-    private static final Set<String> VALID_STATUSES = Set.of(
-        "active", "inactive", "pending"
-    );
+Map<String, Object> badData = Map.of("username", "", "age", "not a number");
+ValidationResult result = devCtx.validateTyped(badData, userRule);
 
-    private static final Rule<String> AUTH_HEADER = Rules.all(
-        Rules.notBlank(),
-        Rules.startsWith("Bearer "),
-        Rules.maxLength(MAX_AUTH_LENGTH)
-    );
+// result.message() might be "Field 'username': Value is blank"
+// instead of just "Field validation failed"
+```
 
-    private static final Rule<Map<String, Object>> PAGINATION =
-        StructRule.<String, Object>builder()
-            .optionalField("page", RequestValidator::validatePage)
-            .optionalField("limit", RequestValidator::validateLimit)
-            .toRule();
+Keep detailed errors off in production so you don't leak internal structure to attackers.
 
-    private static final Rule<Map<String, Object>> FILTER =
-        StructRule.<String, Object>builder()
-            .optionalField("status", RequestValidator::validateStatus)
-            .optionalField("createdAfter", RequestValidator::validateDate)
-            .toRule();
+## Input Transformation with compose
 
-    private static final Rule<Map<String, Object>> LIST_REQUEST =
-        StructRule.<String, Object>builder()
-            .field("auth", RequestValidator::validateAuth)
-            .optionalField("pagination", RequestValidator::validatePagination)
-            .optionalField("filter", RequestValidator::validateFilter)
-            .strict()
-            .toRule();
+When your rule expects one type but you have another:
 
-    private static final ValidationContext CTX = ValidationContext.builder()
-        .maxDepth(8)
+```java
+// Rule that validates strings
+Rule<String> notBlank = StringRules.notBlank();
+
+// Transform to work on User objects
+Rule<User> userNameValid = notBlank.compose(User::getName);
+
+User alice = new User("alice");
+User empty = new User("");
+
+userNameValid.test(alice);  // true
+userNameValid.test(empty);  // false
+```
+
+## Negating Rules
+
+When you want the opposite:
+
+```java
+Rule<String> containsBadWord = StringRules.matches("(?i)(spam|scam|hack)");
+Rule<String> noBadWords = containsBadWord.negate("contains prohibited content");
+
+noBadWords.test("hello world");  // true
+noBadWords.test("free spam");    // false
+```
+
+## Allowlist with oneOf
+
+Only accept specific values:
+
+```java
+Rule<String> validStatus = ObjectRules.oneOf("pending", "approved", "rejected");
+
+validStatus.test("approved");  // true
+validStatus.test("deleted");   // false
+
+// Works with enums too
+enum Color { RED, GREEN, BLUE }
+Rule<Color> primaryColor = ObjectRules.validEnum(Color.class);
+```
+
+## Full API Request Example
+
+Putting it all together for a REST endpoint:
+
+```java
+public class CreateOrderRequest {
+    
+    private static final ValidationContext ctx = ValidationContext.builder()
+        .maxDepth(5)
         .maxCollectionSize(100)
-        .failSafe(true)
-        .detailedErrors(false)
         .timeout(Duration.ofMillis(100))
         .build();
-
-    public ValidationResult validate(Map<String, Object> request) {
-        return CTX.validateTyped(request, LIST_REQUEST);
-    }
-
-    // --- field validators ---
-
-    private static ValidationResult validatePage(Object value) {
-        if (value instanceof Number n && n.intValue() >= 1) {
-            return ValidationResult.valid();
+    
+    @SuppressWarnings("unchecked")
+    private static final Rule<Object> nonBlank = 
+        (Rule<Object>) (Rule<?>) StringRules.notBlank();
+    
+    private static final Rule<Object> positiveNumber = v -> 
+        v instanceof Number n && n.doubleValue() > 0
+            ? ValidationResult.valid()
+            : ValidationResult.invalid("must be positive");
+    
+    private static final Rule<Object> validQuantity = v ->
+        v instanceof Integer i && i >= 1 && i <= 1000
+            ? ValidationResult.valid()
+            : ValidationResult.invalid("quantity must be 1-1000");
+    
+    private static final Rule<Map<String, Object>> lineItemRule = 
+        StructRule.<String, Object>builder()
+            .field("productId", nonBlank)
+            .field("quantity", validQuantity)
+            .field("price", positiveNumber)
+            .strict()
+            .toRule();
+    
+    @SuppressWarnings("unchecked")
+    private static final Rule<Object> lineItemAsObject = 
+        (Rule<Object>) (Rule<?>) lineItemRule;
+    
+    @SuppressWarnings("unchecked")
+    private static final Rule<Object> lineItemsRule = v -> {
+        if (!(v instanceof List)) {
+            return ValidationResult.invalid("items must be a list");
         }
-        return ValidationResult.invalid("page must be >= 1");
-    }
-
-    private static ValidationResult validateLimit(Object value) {
-        if (value instanceof Number n) {
-            int limit = n.intValue();
-            if (limit >= 1 && limit <= MAX_PAGE_LIMIT) {
-                return ValidationResult.valid();
+        List<Object> items = (List<Object>) v;
+        if (items.isEmpty()) {
+            return ValidationResult.invalid("at least one item required");
+        }
+        for (int i = 0; i < items.size(); i++) {
+            Object item = items.get(i);
+            if (!(item instanceof Map)) {
+                return ValidationResult.invalid("item " + i + " is not an object");
             }
-        }
-        return ValidationResult.invalid("limit must be 1-" + MAX_PAGE_LIMIT);
-    }
-
-    private static ValidationResult validateStatus(Object value) {
-        if (value instanceof String s && VALID_STATUSES.contains(s)) {
-            return ValidationResult.valid();
-        }
-        return ValidationResult.invalid("invalid status");
-    }
-
-    private static ValidationResult validateDate(Object value) {
-        if (value instanceof String s && s.matches("\\d{4}-\\d{2}-\\d{2}")) {
-            return ValidationResult.valid();
-        }
-        return ValidationResult.invalid("invalid date format");
-    }
-
-    private static ValidationResult validateAuth(Object value) {
-        if (value instanceof String s) {
-            return AUTH_HEADER.validate(s);
-        }
-        return ValidationResult.invalid("auth required");
-    }
-
-    private static ValidationResult validatePagination(Object value) {
-        return validateNestedMap(value, PAGINATION);
-    }
-
-    private static ValidationResult validateFilter(Object value) {
-        return validateNestedMap(value, FILTER);
-    }
-
-    private static ValidationResult validateNestedMap(
-            Object value,
-            Rule<Map<String, Object>> rule) {
-        if (value == null) {
-            return ValidationResult.valid();
-        }
-        if (!(value instanceof Map)) {
-            return ValidationResult.invalid("invalid");
-        }
-        @SuppressWarnings("unchecked")
-        Map<String, Object> map = (Map<String, Object>) value;
-        return rule.validate(map);
-    }
-}
-```
-
-### recursive tree validation
-
-```java
-public final class TreeValidator {
-
-    private final ValidationContext ctx;
-    private final Rule<Map<String, Object>> nodeRule;
-
-    public TreeValidator(int maxDepth, int maxChildren) {
-        this.ctx = ValidationContext.builder()
-            .maxDepth(maxDepth)
-            .maxCollectionSize(maxChildren)
-            .cycleDetection(true)
-            .failSafe(true)
-            .build();
-
-        this.nodeRule = createNodeRule();
-    }
-
-    public ValidationResult validate(Map<String, Object> tree) {
-        return ctx.validateTyped(tree, nodeRule);
-    }
-
-    private Rule<Map<String, Object>> createNodeRule() {
-        return new Rule<>() {
-            @Override
-            public ValidationResult validate(Map<String, Object> node) {
-                return validateWithState(node, new ValidationState(ctx));
-            }
-
-            @Override
-            public ValidationResult validateWithState(
-                    Map<String, Object> node,
-                    ValidationState state) {
-                return TreeValidator.this.validateNode(node, state);
-            }
-        };
-    }
-
-    private ValidationResult validateNode(
-            Map<String, Object> node,
-            ValidationState state) {
-
-        if (node == null) {
-            return ValidationResult.invalid("node is null");
-        }
-
-        ValidationResult idResult = validateId(node.get("id"));
-        if (idResult.isInvalid()) {
-            return idResult;
-        }
-
-        ValidationResult valueResult = validateValue(node.get("value"));
-        if (valueResult.isInvalid()) {
-            return valueResult;
-        }
-
-        return validateChildren(node, state);
-    }
-
-    private ValidationResult validateId(Object id) {
-        if (id instanceof String s && !s.isBlank()) {
-            return ValidationResult.valid();
-        }
-        return ValidationResult.invalid("id required");
-    }
-
-    private ValidationResult validateValue(Object value) {
-        if (value == null || value instanceof Number) {
-            return ValidationResult.valid();
-        }
-        return ValidationResult.invalid("value must be number");
-    }
-
-    private ValidationResult validateChildren(
-            Map<String, Object> node,
-            ValidationState state) {
-
-        Object children = node.get("children");
-        if (children == null) {
-            return ValidationResult.valid();
-        }
-
-        if (!(children instanceof Collection<?> childList)) {
-            return ValidationResult.invalid("children must be list");
-        }
-
-        ValidationResult sizeCheck = state.checkCollectionSize(childList.size());
-        if (sizeCheck.isInvalid()) {
-            return sizeCheck;
-        }
-
-        ValidationResult scopeCheck = state.enterScope(node);
-        if (scopeCheck.isInvalid()) {
-            return scopeCheck;
-        }
-
-        try {
-            return validateChildList(childList, state);
-        } finally {
-            state.exitScope(node);
-        }
-    }
-
-    private ValidationResult validateChildList(
-            Collection<?> children,
-            ValidationState state) {
-
-        for (Object child : children) {
-            state.checkTimeout();
-
-            ValidationResult result = validateChild(child, state);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> itemMap = (Map<String, Object>) item;
+            ValidationResult result = lineItemRule.validate(itemMap);
             if (result.isInvalid()) {
                 return result;
             }
         }
         return ValidationResult.valid();
+    };
+    
+    private static final Rule<Map<String, Object>> orderRule = 
+        StructRule.<String, Object>builder()
+            .field("customerId", nonBlank)
+            .field("items", lineItemsRule)
+            .optionalField("notes", nonBlank)
+            .strict()
+            .toRule();
+    
+    public static ValidationResult validate(Map<String, Object> request) {
+        return ctx.validateTyped(request, orderRule);
     }
+}
 
-    private ValidationResult validateChild(Object child, ValidationState state) {
-        if (!(child instanceof Map<?, ?> map)) {
-            return ValidationResult.invalid("child must be object");
-        }
+// Usage
+Map<String, Object> item1 = Map.of("productId", "SKU-123", "quantity", 2, "price", 29.99);
+Map<String, Object> item2 = Map.of("productId", "SKU-456", "quantity", 1, "price", 49.99);
+Map<String, Object> order = Map.of(
+    "customerId", "CUST-789",
+    "items", List.of(item1, item2),
+    "notes", "Gift wrap please"
+);
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> childNode = (Map<String, Object>) map;
-        return validateNode(childNode, state);
-    }
+ValidationResult result = CreateOrderRequest.validate(order);
+if (result.isValid()) {
+    // process order
 }
 ```
 
-### batch validation with early exit
+## Background Job with Fail Safe
+
+For async processing where you want to log errors but not crash:
 
 ```java
-public final class BatchValidator<T> {
+ValidationContext backgroundCtx = ValidationContext.builder()
+    .timeout(Duration.ofMinutes(5))
+    .failSafe(true)
+    .detailedErrors(true)
+    .build();
 
-    private final Rule<T> rule;
-    private final ValidationContext ctx;
-    private final int maxErrors;
-
-    public BatchValidator(Rule<T> rule, int maxErrors) {
-        this.rule = rule;
-        this.maxErrors = maxErrors;
-        this.ctx = ValidationContext.builder()
-            .failSafe(true)
-            .timeout(Duration.ofSeconds(30))
-            .build();
+public void processJob(Map<String, Object> jobData) {
+    ValidationResult result = backgroundCtx.validateTyped(jobData, jobRule);
+    
+    if (result.isValid()) {
+        executeJob(jobData);
+        return;
     }
-
-    public BatchResult<T> validate(Collection<T> items) {
-        List<T> valid = new ArrayList<>();
-        List<ErrorItem<T>> invalid = new ArrayList<>();
-
-        for (T item : items) {
-            ValidationResult result = ctx.validateTyped(item, rule);
-
-            if (result.isValid()) {
-                valid.add(item);
-            } else {
-                invalid.add(createErrorItem(item, result));
-
-                if (invalid.size() >= maxErrors) {
-                    return new BatchResult<>(valid, invalid, false);
-                }
-            }
-        }
-
-        return new BatchResult<>(valid, invalid, true);
+    
+    // Log what went wrong
+    String msg = result.messageOrDefault("unknown error");
+    
+    if (result.isSystemError()) {
+        log.error("Job validation hit system limit: " + msg);
+        metrics.increment("job.validation.system_error");
+    } else if (msg.equals("Validation unavailable")) {
+        log.error("Job validation failed catastrophically");
+        metrics.increment("job.validation.unavailable");
+    } else {
+        log.warn("Job data invalid: " + msg);
+        metrics.increment("job.validation.invalid");
     }
-
-    private ErrorItem<T> createErrorItem(T item, ValidationResult result) {
-        return new ErrorItem<>(item, result.messageOrDefault("invalid"));
-    }
-
-    public record BatchResult<T>(
-        List<T> valid,
-        List<ErrorItem<T>> invalid,
-        boolean complete
-    ) {}
-
-    public record ErrorItem<T>(T item, String message) {}
-}
-
-// usage
-BatchValidator<String> validator = new BatchValidator<>(
-    Rules.all(Rules.notBlank(), Rules.maxLength(100)),
-    10  // stop after 10 errors
-);
-
-BatchResult<String> result = validator.validate(inputs);
-
-if (!result.complete()) {
-    // too many errors, stopped early
+    
+    moveToDeadLetter(jobData);
 }
 ```
 
-### dynamic rule builder
+## Custom Rule from Scratch
+
+When built in rules don't cut it:
 
 ```java
-public final class DynamicRuleBuilder {
+// Simple lambda style
+Rule<String> noWhitespace = v -> {
+    if (v == null) {
+        return ValidationResult.invalid("value is null");
+    }
+    if (v.chars().anyMatch(Character::isWhitespace)) {
+        return ValidationResult.invalid("contains whitespace");
+    }
+    return ValidationResult.valid();
+};
 
-    public Rule<Map<String, Object>> fromSchema(Map<String, Object> schema) {
-        StructRule.Builder<String, Object> builder = StructRule.builder();
-
-        for (Map.Entry<String, Object> entry : schema.entrySet()) {
-            String field = entry.getKey();
-            if (field.startsWith("$")) {
-                continue; // skip meta fields
+// Full implementation with state support
+Rule<List<Order>> ordersRule = new Rule<List<Order>>() {
+    @Override
+    public ValidationResult validate(List<Order> orders) {
+        if (orders == null) {
+            return ValidationResult.invalid("orders is null");
+        }
+        double total = 0;
+        for (Order order : orders) {
+            if (order.getAmount() <= 0) {
+                return ValidationResult.invalid("order has non-positive amount");
             }
-
-            @SuppressWarnings("unchecked")
-            Map<String, Object> spec = (Map<String, Object>) entry.getValue();
-            addFieldToBuilder(builder, field, spec);
+            total += order.getAmount();
         }
-
-        if (Boolean.TRUE.equals(schema.get("$strict"))) {
-            builder.strict();
+        if (total > 10000) {
+            return ValidationResult.invalid("total exceeds limit");
         }
-
-        return builder.toRule();
+        return ValidationResult.valid();
     }
-
-    private void addFieldToBuilder(
-            StructRule.Builder<String, Object> builder,
-            String field,
-            Map<String, Object> spec) {
-
-        Rule<Object> fieldRule = buildFieldRule(spec);
-        boolean required = Boolean.TRUE.equals(spec.get("required"));
-
-        if (required) {
-            builder.field(field, fieldRule);
-        } else {
-            builder.optionalField(field, fieldRule);
+    
+    @Override
+    public ValidationResult validateWithState(List<Order> orders, ValidationState state) {
+        if (orders == null) {
+            return ValidationResult.invalid("orders is null");
         }
-    }
-
-    private Rule<Object> buildFieldRule(Map<String, Object> spec) {
-        String type = (String) spec.get("type");
-
-        return switch (type) {
-            case "string" -> buildStringRule(spec);
-            case "number" -> buildNumberRule(spec);
-            case "boolean" -> this::validateBoolean;
-            case "array" -> buildArrayRule(spec);
-            default -> value -> ValidationResult.invalid("unknown type");
-        };
-    }
-
-    // --- type validators ---
-
-    private ValidationResult validateBoolean(Object value) {
-        return value instanceof Boolean
-            ? ValidationResult.valid()
-            : ValidationResult.invalid("must be boolean");
-    }
-
-    private Rule<Object> buildStringRule(Map<String, Object> spec) {
-        List<Rule<Object>> rules = new ArrayList<>();
-
-        rules.add(this::validateString);
-        addMinLengthRule(rules, spec);
-        addMaxLengthRule(rules, spec);
-        addPatternRule(rules, spec);
-
-        return combineRules(rules);
-    }
-
-    private ValidationResult validateString(Object value) {
-        return value instanceof String
-            ? ValidationResult.valid()
-            : ValidationResult.invalid("must be string");
-    }
-
-    private void addMinLengthRule(List<Rule<Object>> rules, Map<String, Object> spec) {
-        if (!spec.containsKey("minLength")) {
-            return;
+        
+        ValidationResult sizeCheck = state.checkCollectionSize(orders.size());
+        if (sizeCheck.isInvalid()) {
+            return sizeCheck;
         }
-        int min = ((Number) spec.get("minLength")).intValue();
-        rules.add(value -> {
-            String s = (String) value;
-            return s.length() >= min
-                ? ValidationResult.valid()
-                : ValidationResult.invalid("too short");
-        });
-    }
-
-    private void addMaxLengthRule(List<Rule<Object>> rules, Map<String, Object> spec) {
-        if (!spec.containsKey("maxLength")) {
-            return;
+        
+        double total = 0;
+        for (Order order : orders) {
+            state.checkTimeout();  // respect timeout between iterations
+            
+            if (order.getAmount() <= 0) {
+                return ValidationResult.invalid(
+                    state.context().errorMessage(
+                        "Order " + order.getId() + " has non-positive amount",
+                        "order has non-positive amount"));
+            }
+            total += order.getAmount();
         }
-        int max = ((Number) spec.get("maxLength")).intValue();
-        rules.add(value -> {
-            String s = (String) value;
-            return s.length() <= max
-                ? ValidationResult.valid()
-                : ValidationResult.invalid("too long");
-        });
-    }
-
-    private void addPatternRule(List<Rule<Object>> rules, Map<String, Object> spec) {
-        if (!spec.containsKey("pattern")) {
-            return;
+        
+        if (total > 10000) {
+            return ValidationResult.invalid("total exceeds limit");
         }
-        String pattern = (String) spec.get("pattern");
-        Rule<String> regex = StringRules.matches(pattern);
-        rules.add(value -> regex.validate((String) value));
+        return ValidationResult.valid();
     }
-
-    private Rule<Object> buildNumberRule(Map<String, Object> spec) {
-        List<Rule<Object>> rules = new ArrayList<>();
-
-        rules.add(this::validateNumber);
-        addMinRule(rules, spec);
-        addMaxRule(rules, spec);
-
-        return combineRules(rules);
-    }
-
-    private ValidationResult validateNumber(Object value) {
-        return value instanceof Number
-            ? ValidationResult.valid()
-            : ValidationResult.invalid("must be number");
-    }
-
-    private void addMinRule(List<Rule<Object>> rules, Map<String, Object> spec) {
-        if (!spec.containsKey("min")) {
-            return;
-        }
-        double min = ((Number) spec.get("min")).doubleValue();
-        rules.add(value -> {
-            double v = ((Number) value).doubleValue();
-            return v >= min
-                ? ValidationResult.valid()
-                : ValidationResult.invalid("below minimum");
-        });
-    }
-
-    private void addMaxRule(List<Rule<Object>> rules, Map<String, Object> spec) {
-        if (!spec.containsKey("max")) {
-            return;
-        }
-        double max = ((Number) spec.get("max")).doubleValue();
-        rules.add(value -> {
-            double v = ((Number) value).doubleValue();
-            return v <= max
-                ? ValidationResult.valid()
-                : ValidationResult.invalid("above maximum");
-        });
-    }
-
-    private Rule<Object> buildArrayRule(Map<String, Object> spec) {
-        return value -> validateArray(value, spec);
-    }
-
-    private ValidationResult validateArray(Object value, Map<String, Object> spec) {
-        if (!(value instanceof Collection<?> collection)) {
-            return ValidationResult.invalid("must be array");
-        }
-
-        ValidationResult minResult = checkMinItems(collection, spec);
-        if (minResult.isInvalid()) {
-            return minResult;
-        }
-
-        return checkMaxItems(collection, spec);
-    }
-
-    private ValidationResult checkMinItems(Collection<?> collection, Map<String, Object> spec) {
-        if (!spec.containsKey("minItems")) {
-            return ValidationResult.valid();
-        }
-        int min = ((Number) spec.get("minItems")).intValue();
-        return collection.size() >= min
-            ? ValidationResult.valid()
-            : ValidationResult.invalid("too few items");
-    }
-
-    private ValidationResult checkMaxItems(Collection<?> collection, Map<String, Object> spec) {
-        if (!spec.containsKey("maxItems")) {
-            return ValidationResult.valid();
-        }
-        int max = ((Number) spec.get("maxItems")).intValue();
-        return collection.size() <= max
-            ? ValidationResult.valid()
-            : ValidationResult.invalid("too many items");
-    }
-
-    @SuppressWarnings("unchecked")
-    private Rule<Object> combineRules(List<Rule<Object>> rules) {
-        return CompositeRules.all(rules.toArray(new Rule[0]));
-    }
-}
-
-// usage
-Map<String, Object> schema = Map.of(
-    "name", Map.of(
-        "type", "string",
-        "required", true,
-        "minLength", 1
-    ),
-    "age", Map.of(
-        "type", "number",
-        "min", 0,
-        "max", 150
-    ),
-    "tags", Map.of(
-        "type", "array",
-        "maxItems", 10
-    )
-);
-
-Rule<Map<String, Object>> rule = new DynamicRuleBuilder().fromSchema(schema);
+};
 ```
