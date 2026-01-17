@@ -1,222 +1,230 @@
 # ArrayRules
 
-array validation. hardened against memory and timing attacks.
+Validation rules for arrays. This covers object arrays, primitive arrays, and multidimensional arrays.
 
----
+Java generics don't play nicely with primitives so there are separate methods for `byte[]`, `int[]`, `long[]`, and `double[]` where it makes sense.
 
-### null checks
+## Basic Checks
 
 ```java
-ArrayRules.notNull()
-ArrayRules.bytesNotNull()
-ArrayRules.intsNotNull()
-ArrayRules.longsNotNull()
-ArrayRules.doublesNotNull()
+// Object arrays
+Rule<String[]> rule = ArrayRules.notNull();
+Rule<String[]> rule = ArrayRules.notEmpty();
+
+// Primitive arrays have their own methods
+Rule<byte[]> rule = ArrayRules.bytesNotNull();
+Rule<byte[]> rule = ArrayRules.bytesNotEmpty();
+Rule<int[]> rule = ArrayRules.intsNotNull();
+Rule<int[]> rule = ArrayRules.intsNotEmpty();
+Rule<long[]> rule = ArrayRules.longsNotNull();
+Rule<double[]> rule = ArrayRules.doublesNotNull();
 ```
 
----
-
-### empty checks
+## Length Validation
 
 ```java
-ArrayRules.notEmpty()
-ArrayRules.bytesNotEmpty()
-ArrayRules.intsNotEmpty()
+// Exact length
+Rule<String[]> rule = ArrayRules.length(5);
+Rule<byte[]> rule = ArrayRules.bytesLength(32);  // e.g. SHA-256 hash
+
+// Range
+Rule<String[]> rule = ArrayRules.lengthBetween(1, 100);
+Rule<byte[]> rule = ArrayRules.bytesLengthBetween(16, 64);
+
+// Min/max
+Rule<String[]> rule = ArrayRules.minLength(1);
+Rule<String[]> rule = ArrayRules.maxLength(1000);
+Rule<byte[]> rule = ArrayRules.bytesMinLength(1);
+Rule<byte[]> rule = ArrayRules.bytesMaxLength(1024);
+Rule<int[]> rule = ArrayRules.intsMaxLength(10000);
 ```
 
----
+The maximum length you can specify is 100,000,000. This is a safety limit to prevent accidentally creating rules that would accept absurdly large arrays.
 
-### length
+## Element Validation
+
+You can apply a rule to every element, check if any element matches, or check that no elements match:
 
 ```java
-ArrayRules.length(10)              // exact
-ArrayRules.lengthBetween(5, 20)
-ArrayRules.minLength(5)
-ArrayRules.maxLength(100)
+Rule<String> notBlank = StringRules.notBlank();
 
-ArrayRules.bytesLength(32)
-ArrayRules.bytesLengthBetween(1, 1024)
-ArrayRules.bytesMinLength(1)
-ArrayRules.bytesMaxLength(1024)
+// All elements must pass
+Rule<String[]> rule = ArrayRules.allElements(notBlank);
 
-ArrayRules.intsMaxLength(10000)
+// At least one element must pass
+Rule<String[]> rule = ArrayRules.anyElement(notBlank);
+
+// No element should pass (inverse of anyElement)
+Rule<String[]> rule = ArrayRules.noElements(notBlank);
+
+// No nulls allowed
+Rule<String[]> rule = ArrayRules.noNullElements();
 ```
 
-absolute max: 100,000,000. prevents OOM.
+These methods integrate with `ValidationState` so they respect depth limits, cycle detection, and timeouts when you use `validateWithState`.
 
----
-
-### element validation
+## Contains
 
 ```java
-ArrayRules.allElements(rule)   // every element
-ArrayRules.anyElement(rule)    // at least one
-ArrayRules.noElements(rule)    // no element matches
-ArrayRules.noNullElements()
-ArrayRules.contains(element)
+// Object arrays use equals()
+Rule<String[]> rule = ArrayRules.contains("admin");
+
+// Primitives
+Rule<byte[]> rule = ArrayRules.bytesContains((byte) 0x00);
+Rule<int[]> rule = ArrayRules.intsContains(42);
 ```
 
-empty array:
-- allElements → valid (vacuous truth)
-- anyElement → invalid (no match possible)
-- noElements → valid (vacuous truth)
+## Type Checking
 
----
-
-### contains
+When you have an `Object` and need to verify it's an array of a specific type:
 
 ```java
-ArrayRules.contains("target")
-ArrayRules.bytesContains((byte) 0x42)
-ArrayRules.intsContains(42)
+Rule<Object> rule = ArrayRules.isArrayOf(String.class);
+
+// Works with inheritance
+Rule<Object> rule = ArrayRules.isArrayOf(Number.class);  // accepts Integer[], Double[], etc.
 ```
 
----
+## Secure Comparison
 
-### range validation
-
-protects against integer overflow in offset+length.
+For security sensitive data like tokens, hashes, or keys you want constant time comparison to prevent timing attacks:
 
 ```java
-ArrayRules.validRange(offset, length)
-ArrayRules.bytesValidRange(offset, length)
+byte[] expectedHash = ...;
+Rule<byte[]> rule = ArrayRules.secureEquals(expectedHash);
+
+int[] expectedCode = ...;
+Rule<int[]> rule = ArrayRules.secureEqualsInts(expectedCode);
+
+long[] expectedId = ...;
+Rule<long[]> rule = ArrayRules.secureEqualsLongs(expectedId);
 ```
 
-uses Math.addExact. detects overflow.
+These use `MessageDigest.isEqual` internally which runs in constant time regardless of where the first difference occurs. The maximum length for secure comparison is 1024 elements.
 
----
+## Range Validation
 
-### dynamic range
-
-for validating untrusted offset/length from requests.
+Check that an offset/length pair is valid for an array:
 
 ```java
-record Request(byte[] data, int offset, int length) {}
+// Static offset and length
+Rule<byte[]> rule = ArrayRules.bytesValidRange(10, 20);  // offset=10, length=20
 
-Rule<Request> rule = ArrayRules.validDynamicRange(
-    Request::data, 
-    Request::offset, 
-    Request::length
+// Object arrays
+Rule<String[]> rule = ArrayRules.validRange(0, 5);
+```
+
+For cases where the offset and length come from the same object as the array, use `validDynamicRange`:
+
+```java
+record Packet(byte[] data, int offset, int length) {}
+
+Rule<Packet> rule = ArrayRules.validDynamicRange(
+    Packet::data,
+    Packet::offset,
+    Packet::length
 );
 ```
 
-rejects negative offset, negative length, overflow.
+This checks that `offset + length` doesn't overflow and doesn't exceed the array bounds.
 
----
+## Primitive Value Ranges
 
-### secure comparison
-
-timing-attack resistant. uses MessageDigest.isEqual.
+Check that all values in a primitive array fall within bounds:
 
 ```java
-ArrayRules.secureEquals(expectedBytes)
-ArrayRules.secureEqualsInts(expectedInts)
-ArrayRules.secureEqualsLongs(expectedLongs)
+// Signed byte range
+Rule<byte[]> rule = ArrayRules.bytesInRange((byte) 0, (byte) 127);
+
+// Unsigned byte range (treats bytes as 0-255)
+Rule<byte[]> rule = ArrayRules.bytesInUnsignedRange(0x20, 0x7E);
+
+// Printable ASCII (shorthand for above)
+Rule<byte[]> rule = ArrayRules.isPrintableAscii();
+
+// Int range
+Rule<int[]> rule = ArrayRules.intsInRange(0, 100);
+
+// Non-negative ints
+Rule<int[]> rule = ArrayRules.intsNonNegative();
+
+// Double range
+Rule<double[]> rule = ArrayRules.doublesInRange(0.0, 1.0);
+
+// Finite doubles (no NaN or infinity)
+Rule<double[]> rule = ArrayRules.doublesFinite();
+
+// No NaN values
+Rule<double[]> rule = ArrayRules.doublesNotNaN();
 ```
 
-max length: 1024.  
-defensively copies expected array at construction.  
-rejects oversized input.
-
----
-
-### numeric ranges
+## Multidimensional Arrays
 
 ```java
-ArrayRules.bytesInRange((byte) -10, (byte) 10)     // signed
-ArrayRules.bytesInUnsignedRange(0, 255)            // unsigned 0-255
-ArrayRules.isPrintableAscii()                      // 0x20-0x7E
+// No null inner arrays
+Rule<String[][]> rule = ArrayRules.noNullInnerArrays();
 
-ArrayRules.intsInRange(-100, 100)
-ArrayRules.intsNonNegative()
-
-ArrayRules.doublesNotNaN()
-ArrayRules.doublesFinite()
-ArrayRules.doublesInRange(0.0, 1.0)
+// All inner arrays same length (rectangular)
+Rule<int[][]> rule = ArrayRules.isRectangular();
 ```
 
-doublesInRange rejects NaN. bounds cannot be NaN or infinite.
+## Validate and Copy
 
----
-
-### multidimensional
+When you want to validate an array and get a defensive copy in one step:
 
 ```java
-ArrayRules.noNullInnerArrays()
-ArrayRules.isRectangular()
+Rule<String[]> rule = ArrayRules.notEmpty();
+Function<String[], String[]> validateAndCopy = ArrayRules.validateAndCopy(rule, 1000);
+
+String[] input = ...;
+String[] safeCopy = validateAndCopy.apply(input);  // throws ValidationException if invalid
 ```
 
----
-
-### type checking
+For byte arrays:
 
 ```java
-ArrayRules.isArrayOf(String.class)
-ArrayRules.isArray(value)
-ArrayRules.safeLength(array)
+Rule<byte[]> rule = ArrayRules.bytesLengthBetween(16, 64);
+Function<byte[], byte[]> validateAndCopy = ArrayRules.validateAndCopyBytes(rule, 64);
+
+byte[] input = ...;
+byte[] safeCopy = validateAndCopy.apply(input);
 ```
 
-isArrayOf validates component type at runtime.  
-safeLength uses reflection, rejects non-arrays.
+## Deep Copy
 
----
-
-### defensive copy
-
-validate then copy atomically. prevents TOCTOU.
+For arrays of mutable objects where you need to copy each element:
 
 ```java
-var validator = ArrayRules.validateAndCopy(rule, maxLength);
-String[] safeCopy = validator.apply(untrustedArray);
+String[][] original = {{"a", "b"}, {"c", "d"}};
 
-var bytesValidator = ArrayRules.validateAndCopyBytes(rule, maxLength);
-byte[] safeCopy = bytesValidator.apply(untrustedBytes);
-```
-
-throws ValidationException if invalid.
-
----
-
-### deep copy
-
-for mutable element types.
-
-```java
-StringBuilder[] deep = ArrayRules.deepCopyOf(
+String[][] copy = ArrayRules.deepCopyOf(
     original,
-    sb -> new StringBuilder(sb.toString()),
-    StringBuilder[]::new
+    inner -> Arrays.copyOf(inner, inner.length),  // how to copy each element
+    String[][]::new                                // array constructor
 );
 ```
 
-handles null elements.
-
----
-
-### stateful validation
-
-element rules run with ValidationState.
+## Utility Methods
 
 ```java
-ValidationContext ctx = ValidationContext.builder()
-    .maxCollectionSize(1000)
-    .maxDepth(10)
-    .cycleDetection(true)
-    .timeout(Duration.ofSeconds(5))
-    .build();
+// Safe length that works with any array type
+int len = ArrayRules.safeLength(someArray);
 
-Rule<String[]> rule = ArrayRules.allElements(elementRule);
-ValidationResult result = ctx.validateTyped(array, rule);
+// Check if something is an array
+boolean isArr = ArrayRules.isArray(obj);
 ```
 
-respects depth limits, collection size limits, timeouts.
+## Composition
 
----
+Array rules compose like any other rules:
 
-### notes
+```java
+Rule<byte[]> hashRule = ArrayRules.bytesNotNull()
+    .and(ArrayRules.bytesLength(32))
+    .and(ArrayRules.bytesNotEmpty());
 
-- null array returns invalid (not exception)
-- negative length arguments throw IllegalArgumentException
-- uses Arrays.copyOf not clone() (avoids malicious clone override)
-- element iteration uses index loop (no iterator allocation)
-- all rules are immutable and thread-safe
+Rule<String[]> tagsRule = ArrayRules.notNull()
+    .and(ArrayRules.lengthBetween(1, 10))
+    .and(ArrayRules.noNullElements())
+    .and(ArrayRules.allElements(StringRules.notBlank()));
+```
