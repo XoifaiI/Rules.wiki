@@ -6,7 +6,7 @@ Composable validation for Java. Build rules, combine them, validate stuff.
 
 ## What It Does
 
-You create `Rule<T>` objects, chain them together with `and`/`or`, and validate data. The library handles the boring security stuff in the background. It's ReDoS safe regex via a custom RE2J, HashDoS protection via SipHash and constant time comparisons for secrets.
+You create `Rule<T>` objects, chain them together with `and`/`or`, and validate data. The library handles the boring security stuff in the background. It's ReDoS safe regex via a custom RE2 implementation, HashDoS protection via SipHash, and constant time comparisons for secrets.
 
 ```java
 Rule<String> username = all(
@@ -50,13 +50,13 @@ rule.enforce(input);    // throws ValidationException if invalid
 
 | Class | What it validates |
 |-------|------------------|
-| `StringRules` | length, regex, prefix/suffix, uuid |
-| `NumberRules` | ranges, positive/negative, finite, integers |
-| `ObjectRules` | null checks, type checks, equality |
-| `ArrayRules` | length, elements, bounds checking |
-| `CollectionRules` | size, element matching, contains |
-| `CompositeRules` | all/any/none, conditionals |
-| `StructRule` | map fields with per-field rules |
+| [StringRules](./StringRules) | length, regex, prefix/suffix, uuid |
+| [NumberRules](./NumberRules) | ranges, positive/negative, finite, integers |
+| [ObjectRules](./ObjectRules) | null checks, type checks, equality |
+| [ArrayRules](./ArrayRules) | length, elements, bounds checking |
+| [CollectionRules](./CollectionRules) | size, element matching, contains |
+| [CompositeRules](./CompositeRules) | all/any/none, conditionals |
+| [StructRule](./StructRule) | map fields with per-field rules |
 
 There's also a `Rules` facade class that re exports the common stuff if you don't want to remember which class has what.
 
@@ -88,21 +88,29 @@ ValidationContext ctx = ValidationContext.builder()
 ValidationResult result = ctx.validateTyped(sketchy, rule);
 ```
 
-Stops runaway validation on bad payloads, catches cycles in self referencing structures, times out if something takes too long.
+Stops runaway validation on malicious payloads, catches cycles in self referencing structures, times out if something takes too long.
 
 ## Security Bits
 
 Few things happening under the hood:
 
-* **Regex** runs through a custom RE2J, updated to patch vulnerabilities in the original not `java.util.regex` so its linear time, no catastrophic backtracking
+* **Regex** runs through a custom RE2 implementation (in the `re2j` package), not `java.util.regex`, so it's linear time with no catastrophic backtracking
 * **String map keys** get hashed with SipHash via `SecureHashMap` when doing struct validation which prevents hash collision attacks
 * **Secret comparisons** like `secureEquals()` and `secureEqualsBytes()` use constant time comparison so no timing side channels
 
 You don't have to think about this stuff, it just works.
 
-## Related
+## Pages
 
+- [Rule](./Rule) - the core interface
 - [StringRules](./StringRules)
 - [NumberRules](./NumberRules)
+- [ObjectRules](./ObjectRules)
+- [ArrayRules](./ArrayRules)
+- [CollectionRules](./CollectionRules)
+- [CompositeRules](./CompositeRules)
 - [StructRule](./StructRule)
+- [ValidationResult](./ValidationResult)
 - [ValidationContext](./ValidationContext)
+- [Examples](./Examples)
+- [Security](./Security)
