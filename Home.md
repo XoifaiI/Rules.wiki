@@ -109,7 +109,7 @@ You don't have to think about this stuff, it just works.
 - [ArrayRules](./ArrayRules)
 - [CollectionRules](./CollectionRules)
 - [CompositeRules](./CompositeRules)
-- [EaseofUse](./EaseOfUse)
+- [EaseofUse](./Ease Of Use)
 - [StructRule](./StructRule)
 - [ValidationResult](./ValidationResult)
 - [ValidationContext](./ValidationContext)
